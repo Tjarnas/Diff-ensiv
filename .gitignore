@@ -1,0 +1,24 @@
+# Enviroment variables and API-Keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets.json
+config/secrets.yml
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Output files, logs and build directories
+output/
+dist/
+build/
+*.log
+*.out
