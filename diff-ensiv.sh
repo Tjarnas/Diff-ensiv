@@ -55,7 +55,7 @@ check_os() {
 check_dependencies() {
   local missing=0
   local cmd
-  for cmd in diff sort nmap; do
+  for cmd in comm diff sort nmap; do
     if ! command -v "${cmd}" >/dev/null 2>&1; then
       err "required dependency not found: ${cmd}"
       missing=1
@@ -128,6 +128,19 @@ ensure_data_dir() {
   fi
 }
 
+TMP_FILES=()
+
+cleanup_tmp_files() {
+  local f
+  for f in "${TMP_FILES[@]:-}"; do
+    [ -n "${f}" ] && rm -f -- "${f}"
+  done
+}
+
+register_tmp_file() {
+  TMP_FILES+=("$1")
+}
+
 collect_scan() {
   local output_file="$1"
   local raw_file
@@ -135,37 +148,96 @@ collect_scan() {
 
   raw_file="$(mktemp "${TMPDIR:-/tmp}/diff-ensiv.nmap.XXXXXX")"
   nmap_err_file="$(mktemp "${TMPDIR:-/tmp}/diff-ensiv.nmap.err.XXXXXX")"
-
-  # Cleanup temp files on return.
-  # shellcheck disable=SC2064
-  trap "rm -f -- '${raw_file}' '${nmap_err_file}'" RETURN
+  register_tmp_file "${raw_file}"
+  register_tmp_file "${nmap_err_file}"
 
   if ! nmap --open -Pn -n -- "${TARGET}" >"${raw_file}" 2>"${nmap_err_file}"; then
     err "nmap scan failed for target: ${TARGET}"
     if [ -s "${nmap_err_file}" ]; then
       cat -- "${nmap_err_file}" >&2
     fi
-    return 1
+    exit 1
   fi
 
   # Keep only open port lines to avoid timestamps and other variable noise.
   grep -E '^[0-9]+/(tcp|udp)' "${raw_file}" | sort >"${output_file}" || true
 }
 
-create_baseline_if_missing() {
+compare_and_update_baseline() {
   local scan_file="$1"
+  local new_file
+  local removed_file
+  local unchanged_file
+  local new_count
+  local removed_count
+  local unchanged_count
+  local total_changes
 
-  if [ -f "${BASELINE_FILE}" ]; then
-    printf 'Baseline already exists: %s\n' "${BASELINE_FILE}"
+  if [ ! -f "${BASELINE_FILE}" ]; then
+    if ! cp -- "${scan_file}" "${BASELINE_FILE}"; then
+      err "failed to create baseline file: ${BASELINE_FILE}"
+      exit 1
+    fi
+    printf 'Initial baseline created: %s\n' "${BASELINE_FILE}"
     return 0
   fi
 
-  if ! cp -- "${scan_file}" "${BASELINE_FILE}"; then
-    err "failed to create baseline file: ${BASELINE_FILE}"
-    exit 1
+  new_file="$(mktemp "${TMPDIR:-/tmp}/diff-ensiv.new.XXXXXX")"
+  removed_file="$(mktemp "${TMPDIR:-/tmp}/diff-ensiv.removed.XXXXXX")"
+  unchanged_file="$(mktemp "${TMPDIR:-/tmp}/diff-ensiv.unchanged.XXXXXX")"
+  register_tmp_file "${new_file}"
+  register_tmp_file "${removed_file}"
+  register_tmp_file "${unchanged_file}"
+
+  comm -13 <(sort -- "${BASELINE_FILE}") "${scan_file}" >"${new_file}"
+  comm -23 <(sort -- "${BASELINE_FILE}") "${scan_file}" >"${removed_file}"
+  comm -12 <(sort -- "${BASELINE_FILE}") "${scan_file}" >"${unchanged_file}"
+
+  new_count=$(wc -l < "${new_file}" | tr -d '[:space:]')
+  removed_count=$(wc -l < "${removed_file}" | tr -d '[:space:]')
+  unchanged_count=$(wc -l < "${unchanged_file}" | tr -d '[:space:]')
+  total_changes=$((new_count + removed_count))
+
+  printf 'Comparison against baseline: %s\n' "${BASELINE_FILE}"
+  printf 'New (%s):\n' "${new_count}"
+  if [ "${new_count}" -gt 0 ]; then
+    while IFS= read -r line; do
+      printf '  + %s\n' "${line}"
+    done < "${new_file}"
+  else
+    printf '  (none)\n'
   fi
 
-  printf 'Initial baseline created: %s\n' "${BASELINE_FILE}"
+  printf 'Removed (%s):\n' "${removed_count}"
+  if [ "${removed_count}" -gt 0 ]; then
+    while IFS= read -r line; do
+      printf '  - %s\n' "${line}"
+    done < "${removed_file}"
+  else
+    printf '  (none)\n'
+  fi
+
+  printf 'Unchanged (%s):\n' "${unchanged_count}"
+  if [ "${unchanged_count}" -gt 0 ]; then
+    while IFS= read -r line; do
+      printf '  = %s\n' "${line}"
+    done < "${unchanged_file}"
+  else
+    printf '  (none)\n'
+  fi
+
+  if [ "${total_changes}" -eq 0 ]; then
+    printf 'Summary: 0 changes discovered (%s unchanged).\n' "${unchanged_count}"
+  else
+    printf 'Summary: %s changes discovered (%s new, %s removed, %s unchanged).\n' \
+      "${total_changes}" "${new_count}" "${removed_count}" "${unchanged_count}"
+  fi
+
+  if ! cp -- "${scan_file}" "${BASELINE_FILE}"; then
+    err "failed to update baseline file: ${BASELINE_FILE}"
+    exit 1
+  fi
+  printf 'Baseline updated: %s\n' "${BASELINE_FILE}"
 }
 
 main() {
@@ -176,13 +248,14 @@ main() {
   parse_args "$@"
   ensure_data_dir
 
+  trap cleanup_tmp_files EXIT
+
   scan_file="$(mktemp "${TMPDIR:-/tmp}/diff-ensiv.scan.XXXXXX")"
-  # shellcheck disable=SC2064
-  trap "rm -f -- '${scan_file}'" EXIT
+  register_tmp_file "${scan_file}"
 
   printf 'Scanning target: %s\n' "${TARGET}"
   collect_scan "${scan_file}"
-  create_baseline_if_missing "${scan_file}"
+  compare_and_update_baseline "${scan_file}"
 }
 
 main "$@"
