@@ -59,6 +59,39 @@ Exit codes: `0` on success, `1` on runtime/dependency errors, `2` on invalid or 
 
 ## How it works
 
+```text
+[START: Specify target (e.g., domain/IP)]
+                 │
+                 ▼
+  [Fetch current data (Collection)]
+                 │
+                 ▼
+    [Clean and sort the results]
+                 │
+                 ▼
+  <Does a previous baseline exist?>
+          /             \
+        NO              YES
+        /                 \
+       ▼                   ▼
+[Create initial      [Compare new data with
+  baseline]            old baseline (Diff)]
+       │                   │
+       │                   ▼
+       │             [Categorize: Added,
+       │              Removed, Unchanged]
+       │                   │
+       └─────────┬─────────┘
+                 ▼
+ [Generate color-coded HTML report]
+                 │
+                 ▼
+     [Save new data as baseline]
+                 │
+                 ▼
+               [END]
+```
+
 1. **Collect:** runs `nmap --open -Pn -n -- <target>` and keeps only sorted lines matching open `tcp`/`udp` ports.
 2. **Compare:** on the first run, saves the result as `data/baseline.txt`. On later runs, uses `comm` to split the difference into new, removed, and unchanged entries, prints a summary, and updates the baseline to the current snapshot.
 3. **Report:** writes `reports/report_YYYY-MM-DD.html` with the target, timestamp, status banner, and the three categorized lists.
@@ -68,13 +101,24 @@ Because the baseline is updated after every comparison, each run is compared aga
 ## Project structure
 
 ```text
-diff-ensiv.sh           Main script
-assets/Diff-ensiv.png   Logo used in the HTML report
-data/baseline.txt       Stored baseline (created on first run)
-reports/                Generated report_YYYY-MM-DD.html files
-AGENTS.md               Rules and conventions for contributors and AI agents
-VISION.md               Long-term goals and scope boundaries
+diff-ensiv.sh                 Main monitoring script
+test-ports.sh                 Helper script to simulate local port changes for testing
+assets/Diff-ensiv.png         Logo used in the HTML report
+data/baseline.txt             Stored baseline (created on first run)
+data/test-ports.pids          PID file created by test-ports.sh (when listeners are running)
+reports/                      Generated report_YYYY-MM-DD.html files
+.github/workflows/            CI checks (ShellCheck, Gitleaks, ClamAV)
+AGENTS.md                     Rules and conventions for contributors and AI agents
+VISION.md                     Long-term goals and scope boundaries
+README.md                     Project documentation
 ```
+
+## Project documentation
+
+This repo includes two key Markdown documents that guide how the project is built and maintained:
+
+- **[VISION.md](VISION.md):** Defines the problem Diff-ensiv solves, who it is for, and what it must *not* do (e.g., no unauthorized scanning, no personal data collection, no scope creep in v1.0). It also outlines the post-v1.0 roadmap (notifications, multiple targets, scheduling, additional data sources). Read it to understand the project's direction and boundaries before proposing new features.
+- **[AGENTS.md](AGENTS.md):** The contributor/AI-agent rulebook. It documents the project map, the commands to lint/run/test, Bash coding standards, security/ethics guardrails, and the Git/PR workflow (feature branches, `shellcheck` before PRs, AI-assisted commit/PR labeling). Read it before making changes to keep contributions consistent and safe.
 
 ## Ethics and privacy
 
@@ -101,3 +145,36 @@ Smoke-test the CLI and a local authorized target:
 ```
 
 All development happens on feature branches linked to GitHub Issues (for example `feat/1-flags`), never directly on `main`. See [AGENTS.md](AGENTS.md) for the full coding standards, security guardrails, and PR workflow, and [VISION.md](VISION.md) for the roadmap and scope boundaries.
+
+## Testing helper (`test-ports.sh`)
+
+`test-ports.sh` is a small helper script for safely simulating network state changes when developing, testing, or demonstrating Diff-ensiv. Instead of manually starting ad-hoc services (for example, `python3 -m http.server`) or modifying system services, it provides three deterministic commands — `open`, `extra`, and `revert` — that let you exercise every report state: **Initial baseline**, **New**, **Unchanged**, and **Removed**.
+
+### Usage
+
+```bash
+./test-ports.sh open     # Start dummy TCP listeners on 127.0.0.1:8081 and 127.0.0.1:8082
+./test-ports.sh extra    # Start dummy TCP listeners on 127.0.0.1:9090 and 127.0.0.1:9091
+./test-ports.sh revert   # Stop only listeners started by this script and remove data/test-ports.pids
+```
+
+### Example workflow
+
+```bash
+./test-ports.sh open
+./diff-ensiv.sh -t 127.0.0.1   # Initial baseline (or shows 8081/8082 as new)
+
+./test-ports.sh extra
+./diff-ensiv.sh -t 127.0.0.1   # 9090/9091 as New, 8081/8082 as Unchanged
+
+./test-ports.sh revert
+./diff-ensiv.sh -t 127.0.0.1   # Test ports as Removed
+```
+
+### Why it is safe
+
+- **Local-only, no exposure:** Dummy TCP listeners bind strictly to `127.0.0.1` (loopback only), so test ports are not reachable from your LAN or the internet. No firewall rules are changed and `sudo` is not required.
+- **No accidental file sharing:** The listeners use minimal Python sockets and do not serve local directory contents over HTTP just to keep a port open.
+- **Deterministic, non-destructive cleanup:** Started listener PIDs are recorded in `data/test-ports.pids`. `revert` terminates only the exact dummy listeners started by this script, leaving real system/user processes (such as VS Code or Firefox) untouched.
+- **Idempotent and resilient state handling:** The script checks the PID file before starting a port to prevent duplicate listeners, and verifies whether a PID is still alive during `revert` so already-stopped or stale processes are handled cleanly.
+- **Clean multi-stage diffs:** Separating `open` (`8081`, `8082`) and `extra` (`9090`, `9091`) lets you verify in one workflow that Diff-ensiv keeps previously discovered ports as **Unchanged** while flagging newly added ones as **New**, then marks all four as **Removed** after `revert`.
