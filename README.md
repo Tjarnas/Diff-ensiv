@@ -178,3 +178,17 @@ All development happens on feature branches linked to GitHub Issues (for example
 - **Deterministic, non-destructive cleanup:** Started listener PIDs are recorded in `data/test-ports.pids`. `revert` terminates only the exact dummy listeners started by this script, leaving real system/user processes (such as VS Code or Firefox) untouched.
 - **Idempotent and resilient state handling:** The script checks the PID file before starting a port to prevent duplicate listeners, and verifies whether a PID is still alive during `revert` so already-stopped or stale processes are handled cleanly.
 - **Clean multi-stage diffs:** Separating `open` (`8081`, `8082`) and `extra` (`9090`, `9091`) lets you verify in one workflow that Diff-ensiv keeps previously discovered ports as **Unchanged** while flagging newly added ones as **New**, then marks all four as **Removed** after `revert`.
+
+### Screenshots
+First image to last shows the process from creating the baseline and comparing new baseline with the old, flagging changes which are to be seen in the html report.
+
+<img width="1648" height="1362" alt="Skärmbild 2026-12-28 232524" src="https://github.com/user-attachments/assets/d103c35e-bdf1-4fd4-8149-31e9c0ada927" />
+<img width="1650" height="1361" alt="Skärmbild 2026-12-28 232555" src="https://github.com/user-attachments/assets/a91dbe40-7d8b-409f-ab76-6255a48f019c" />
+<img width="1651" height="1360" alt="Skärmbild 2026-12-28 232619" src="https://github.com/user-attachments/assets/71ed8c55-7451-483c-9be2-6856764c4615" />
+<img width="1648" height="1325" alt="Skärmbild 2026-12-28 232653" src="https://github.com/user-attachments/assets/60cef219-97d3-49c5-8fdd-d54185ede7c7" />
+
+
+
+
+
+
